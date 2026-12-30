@@ -1,0 +1,13 @@
+std_msgs/Header header
+string control_mode
+string mission_state
+float64 linear_velocity
+float64 angular_velocity
+float64 progress_ratio
+uint32 total_plants
+uint32 scanned_plants
+uint32 dry_plants
+uint32 diseased_plants
+float64 min_obstacle_distance
+uint8 active_aisle
+ObstacleInfo[] dynamic_obstacles

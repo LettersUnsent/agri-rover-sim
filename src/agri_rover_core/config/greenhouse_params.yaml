@@ -1,0 +1,28 @@
+/**:
+  ros__parameters:
+    greenhouse:
+      width: 16.0
+      height: 10.8
+      bed_x_min: 2.8
+      bed_x_max: 13.2
+      bed_width: 0.80
+      aisle_width: 2.10
+      num_beds: 3
+      plants_per_side: 8
+      plant_sensor_range: 1.65
+      random_seed: 42
+    rover:
+      radius: 0.26
+      max_linear_vel: 0.95
+      max_angular_vel: 1.85
+    lidar:
+      num_beams: 180
+      range_max: 6.50
+      noise_stddev: 0.012
+    controller:
+      cruise_speed: 0.78
+      avoid_speed: 0.52
+      trigger_distance: 1.55
+      stop_distance: 0.24
+    auto_start: true
+    spawn_initial_obstacle: true

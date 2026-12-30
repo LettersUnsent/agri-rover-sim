@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>agri-rover-sim · 温室巡检控制台</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
+            <rect x="3" y="4" width="18" height="16" rx="3" stroke="currentColor" stroke-width="1.6"/>
+            <line x1="8" y1="8" x2="16" y2="8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <line x1="8" y1="12" x2="13" y2="12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <circle cx="16.5" cy="14.5" r="2.2" fill="currentColor"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-name">agri-rover-sim</span>
+          <span class="brand-sub">温室垄间自主巡检仿真</span>
+        </div>
+      </div>
+
+      <div class="connection-pill" id="connectionPill" title="当前数据源状态">
+        <span class="pulse-dot" id="connectionDot"></span>
+        <span id="connectionLabel">正在连接 ROS 2…</span>
+      </div>
+
+      <div class="toolbar">
+        <div class="segmented" role="group" aria-label="控制模式">
+          <button class="seg-btn active" data-mode="AUTO" id="btnAuto">自主巡检</button>
+          <button class="seg-btn" data-mode="MANUAL" id="btnManual">手动接管</button>
+          <button class="seg-btn" data-mode="PAUSED" id="btnPaused">暂停</button>
+        </div>
+        <button class="ghost-btn" id="btnReset">重置</button>
+        <button class="ghost-btn" id="btnExport">导出 JSON</button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-card">
+        <div class="stage-header">
+          <div class="stage-status">
+            <span class="state-badge" id="missionBadge">巡检中</span>
+            <span class="meta-mono" id="aisleLabel">通道 1</span>
+            <span class="divider"></span>
+            <span class="meta-mono" id="poseLabel">x 1.45 m · y 1.05 m · 0°</span>
+          </div>
+          <div class="stage-hint" id="stageHint">左键地图放置障碍物，点击障碍物移除</div>
+        </div>
+
+        <div class="canvas-wrap" id="canvasWrap">
+          <canvas id="greenhouseCanvas"></canvas>
+
+          <div class="plant-tooltip" id="plantTooltip" hidden></div>
+          <div class="toast" id="toast" hidden></div>
+
+          <div class="canvas-dock">
+            <div class="legend-bar">
+              <span class="legend-item"><i class="swatch healthy"></i>正常</span>
+              <span class="legend-item"><i class="swatch dry"></i>缺水</span>
+              <span class="legend-item"><i class="swatch diseased"></i>病害</span>
+              <span class="legend-item"><i class="swatch unscanned"></i>未检</span>
+              <span class="legend-item"><i class="swatch obstacle"></i>障碍</span>
+              <span class="legend-item"><i class="swatch lidar"></i>雷达</span>
+            </div>
+            <div class="aisle-bar" aria-label="按通道派发巡检任务">
+              <span class="aisle-bar-label">巡检范围</span>
+              <button class="chip-btn active" data-aisle="0">全棚</button>
+              <button class="chip-btn" data-aisle="1">通道 1</button>
+              <button class="chip-btn" data-aisle="2">通道 2</button>
+              <button class="chip-btn" data-aisle="3">通道 3</button>
+              <button class="chip-btn" data-aisle="4">通道 4</button>
+              <button class="chip-btn subtle" id="btnClearObstacles">清空障碍</button>
+            </div>
+          </div>
+
+          <div class="teleop-pad" id="teleopPad" hidden>
+            <div class="teleop-title">手动遥控 · WASD / 拖拽</div>
+            <div class="joystick-base" id="joystickBase">
+              <div class="joystick-cross-h"></div>
+              <div class="joystick-cross-v"></div>
+              <div class="joystick-knob" id="joystickKnob"></div>
+            </div>
+            <div class="key-hints">
+              <kbd data-key="w">W</kbd>
+              <div class="key-row">
+                <kbd data-key="a">A</kbd>
+                <kbd data-key="s">S</kbd>
+                <kbd data-key="d">D</kbd>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <section class="panel-card">
+          <div class="panel-head">
+            <h2>巡检概览</h2>
+            <span class="progress-value" id="progressPercent">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="progressFill"></div>
+          </div>
+          <div class="kpi-grid">
+            <div class="kpi-cell">
+              <span class="kpi-label">已扫描植株</span>
+              <span class="kpi-num" id="kpiScanned">0 / 48</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">发现异常</span>
+              <span class="kpi-num alert" id="kpiAnomalies">0</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">当前线速度</span>
+              <span class="kpi-num" id="kpiSpeed">0.00 m/s</span>
+            </div>
+            <div class="kpi-cell">
+              <span class="kpi-label">前向净空</span>
+              <span class="kpi-num" id="kpiClearance">6.50 m</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="panel-card chart-card">
+          <div class="panel-head">
+            <h2>运动曲线</h2>
+            <div class="chart-legend">
+              <span><i class="line-swatch v"></i>v (m/s)</span>
+              <span><i class="line-swatch w"></i>ω (rad/s)</span>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="velocityChart"></canvas>
+          </div>
+        </section>
+
+        <section class="panel-card anomaly-card">
+          <div class="panel-head">
+            <h2>异常植株记录</h2>
+            <span class="count-pill" id="anomalyPill">0 株</span>
+          </div>
+          <div class="anomaly-list" id="anomalyList">
+            <div class="empty-state">巡检进行中，发现缺水或病害植株后会记录在这里。</div>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

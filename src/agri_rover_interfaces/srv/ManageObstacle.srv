@@ -1,0 +1,13 @@
+uint8 ACTION_ADD=0
+uint8 ACTION_REMOVE_NEAREST=1
+uint8 ACTION_CLEAR_ALL=2
+
+uint8 action
+float64 x
+float64 y
+float64 radius
+---
+bool success
+uint32 obstacle_id
+uint32 active_count
+string message

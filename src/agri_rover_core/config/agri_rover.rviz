@@ -1,0 +1,111 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Alpha: 0.45
+      Cell Size: 1
+      Class: rviz_default_plugins/Grid
+      Color: 195; 192; 182
+      Enabled: true
+      Line Style:
+        Line Width: 0.02
+        Value: Lines
+      Name: Grid
+      Plane: XY
+      Plane Cell Count: 20
+      Reference Frame: map
+      Value: true
+    - Class: rviz_default_plugins/RobotModel
+      Description Topic:
+        Value: /robot_description
+      Enabled: true
+      Name: AgriRover
+      Value: true
+    - Class: rviz_default_plugins/MarkerArray
+      Enabled: true
+      Name: GreenhouseWorld
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /agri/world_markers
+      Value: true
+    - Alpha: 0.95
+      Autocompute Intensity Bounds: true
+      Channel Name: intensity
+      Class: rviz_default_plugins/LaserScan
+      Color: 185; 74; 62
+      Color Transformer: FlatColor
+      Decay Time: 0
+      Enabled: true
+      Name: LaserScan
+      Size (m): 0.06
+      Style: Flat Squares
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        History Policy: Keep Last
+        Reliability Policy: Best Effort
+        Value: /scan
+      Value: true
+    - Alpha: 0.7
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 120; 138; 130
+      Enabled: true
+      Line Style: Lines
+      Line Width: 0.03
+      Name: PlannedPath
+      Topic:
+        Value: /agri/planned_path
+      Value: true
+    - Alpha: 0.95
+      Buffer Length: 1
+      Class: rviz_default_plugins/Path
+      Color: 62; 118; 82
+      Enabled: true
+      Line Style: Lines
+      Line Width: 0.05
+      Name: TraversedPath
+      Topic:
+        Value: /agri/traversed_path
+      Value: true
+    - Class: rviz_default_plugins/TF
+      Enabled: true
+      Frame Timeout: 15
+      Marker Scale: 0.35
+      Name: TF
+      Show Arrows: false
+      Show Axes: true
+      Show Names: false
+      Value: true
+  Enabled: true
+  Global Options:
+    Background Color: 245; 244; 239
+    Fixed Frame: map
+    Frame Rate: 30
+  Name: root
+  Tools:
+    - Class: rviz_default_plugins/Interact
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Value: true
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Distance: 19.5
+      Focal Point:
+        X: 8.0
+        Y: 5.4
+        Z: 0.0
+      Name: Current View
+      Pitch: 1.08
+      Yaw: 4.71239
+Window Geometry:
+  Height: 820
+  Width: 1280

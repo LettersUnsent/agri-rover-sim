@@ -1,0 +1,14 @@
+# Target aisle index (0 = inspect all aisles sequentially, 1..N = specific aisle)
+uint8 target_aisle
+bool reset_observations
+---
+bool completed
+uint32 scanned_plants
+uint32 anomaly_count
+float64 elapsed_sec
+string summary
+---
+float64 progress_ratio
+uint8 current_aisle
+string mission_state
+uint32 scanned_plants

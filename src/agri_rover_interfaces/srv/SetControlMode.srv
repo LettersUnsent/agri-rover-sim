@@ -1,0 +1,6 @@
+# Allowed modes: AUTO, MANUAL, PAUSED, RESET
+string mode
+---
+bool success
+string current_mode
+string message

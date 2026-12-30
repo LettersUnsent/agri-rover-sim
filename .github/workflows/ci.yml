@@ -1,0 +1,50 @@
+name: ROS 2 Jazzy CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    container:
+      image: ros:jazzy-ros-base
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ROS 2 dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            python3-colcon-common-extensions \
+            ros-jazzy-ament-cmake-gtest \
+            ros-jazzy-geometry-msgs \
+            ros-jazzy-nav-msgs \
+            ros-jazzy-rclcpp \
+            ros-jazzy-rclcpp-action \
+            ros-jazzy-rclpy \
+            ros-jazzy-robot-state-publisher \
+            ros-jazzy-rosidl-default-generators \
+            ros-jazzy-sensor-msgs \
+            ros-jazzy-std-srvs \
+            ros-jazzy-tf2 \
+            ros-jazzy-tf2-ros \
+            ros-jazzy-visualization-msgs \
+            ros-jazzy-xacro
+          rm -rf /var/lib/apt/lists/*
+
+      - name: Build packages
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon build --cmake-args -DCMAKE_BUILD_TYPE=Release
+
+      - name: Run C++ unit tests
+        shell: bash
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          colcon test --packages-select agri_rover_core
+          colcon test-result --verbose
