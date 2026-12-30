@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>agri-rover-sim · 温室巡检控制台</title>
+  <title>agri-rover-sim · 温室值守与巡检控制台</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -20,23 +20,29 @@
         </span>
         <div class="brand-text">
           <span class="brand-name">agri-rover-sim</span>
-          <span class="brand-sub">温室垄间自主巡检仿真</span>
+          <span class="brand-sub">活态温室巡检与急救仿真</span>
         </div>
       </div>
 
-      <div class="connection-pill" id="connectionPill" title="当前数据源状态">
-        <span class="pulse-dot" id="connectionDot"></span>
-        <span id="connectionLabel">正在连接 ROS 2…</span>
+      <div class="topbar-center">
+        <div class="connection-pill" id="connectionPill" title="当前数据源状态">
+          <span class="pulse-dot" id="connectionDot"></span>
+          <span id="connectionLabel">正在连接 ROS 2…</span>
+        </div>
+        <button class="challenge-pill" id="btnChallenge" title="开启 90 秒温室保卫挑战">
+          <span class="challenge-dot"></span>
+          <span id="challengeLabel">90s 保卫挑战</span>
+        </button>
       </div>
 
       <div class="toolbar">
         <div class="segmented" role="group" aria-label="控制模式">
-          <button class="seg-btn active" data-mode="AUTO" id="btnAuto">自主巡检</button>
-          <button class="seg-btn" data-mode="MANUAL" id="btnManual">手动接管</button>
+          <button class="seg-btn active" data-mode="AUTO" id="btnAuto">自主</button>
+          <button class="seg-btn" data-mode="MANUAL" id="btnManual">手动</button>
           <button class="seg-btn" data-mode="PAUSED" id="btnPaused">暂停</button>
         </div>
         <button class="ghost-btn" id="btnReset">重置</button>
-        <button class="ghost-btn" id="btnExport">导出 JSON</button>
+        <button class="ghost-btn" id="btnExport">导出</button>
       </div>
     </header>
 
@@ -47,9 +53,10 @@
             <span class="state-badge" id="missionBadge">巡检中</span>
             <span class="meta-mono" id="aisleLabel">通道 1</span>
             <span class="divider"></span>
-            <span class="meta-mono" id="poseLabel">x 1.45 m · y 1.05 m · 0°</span>
+            <span class="meta-mono" id="poseLabel">x 1.35 m · y 1.05 m · 0°</span>
+            <span class="heat-pill" id="heatwavePill" hidden>热浪 15s</span>
           </div>
-          <div class="stage-hint" id="stageHint">左键地图放置障碍物，点击障碍物移除</div>
+          <div class="stage-hint" id="stageHint">左键在通道放置果筐，点击已有障碍移除</div>
         </div>
 
         <div class="canvas-wrap" id="canvasWrap">
@@ -58,28 +65,56 @@
           <div class="plant-tooltip" id="plantTooltip" hidden></div>
           <div class="toast" id="toast" hidden></div>
 
-          <div class="canvas-dock">
-            <div class="legend-bar">
-              <span class="legend-item"><i class="swatch healthy"></i>正常</span>
-              <span class="legend-item"><i class="swatch dry"></i>缺水</span>
-              <span class="legend-item"><i class="swatch diseased"></i>病害</span>
-              <span class="legend-item"><i class="swatch unscanned"></i>未检</span>
-              <span class="legend-item"><i class="swatch obstacle"></i>障碍</span>
-              <span class="legend-item"><i class="swatch lidar"></i>雷达</span>
+          <div class="challenge-modal" id="challengeModal" hidden>
+            <div class="modal-card">
+              <div class="modal-eyebrow">90 秒温室保卫战报</div>
+              <div class="modal-grade-row">
+                <span class="grade-badge" id="modalGrade">A</span>
+                <div class="modal-headline">
+                  <div class="modal-health" id="modalHealth">89% 保活率</div>
+                  <div class="modal-sub" id="modalSummary">已成功控制本轮热浪与病害扩散</div>
+                </div>
+              </div>
+              <div class="modal-stats">
+                <div class="modal-stat">
+                  <span>救治植株</span>
+                  <strong id="modalTreated">0</strong>
+                </div>
+                <div class="modal-stat">
+                  <span>病害蔓延</span>
+                  <strong id="modalSpread">0</strong>
+                </div>
+                <div class="modal-stat">
+                  <span>剩余异常</span>
+                  <strong id="modalRemaining">0</strong>
+                </div>
+              </div>
+              <div class="modal-actions">
+                <button class="primary-btn" id="btnRetryChallenge">再来一局</button>
+                <button class="ghost-btn" id="btnExitChallenge">返回自由沙盒</button>
+              </div>
             </div>
-            <div class="aisle-bar" aria-label="按通道派发巡检任务">
-              <span class="aisle-bar-label">巡检范围</span>
-              <button class="chip-btn active" data-aisle="0">全棚</button>
-              <button class="chip-btn" data-aisle="1">通道 1</button>
-              <button class="chip-btn" data-aisle="2">通道 2</button>
-              <button class="chip-btn" data-aisle="3">通道 3</button>
-              <button class="chip-btn" data-aisle="4">通道 4</button>
-              <button class="chip-btn subtle" id="btnClearObstacles">清空障碍</button>
+          </div>
+
+          <div class="canvas-dock">
+            <div class="dock-group" role="group" aria-label="场景放置工具">
+              <span class="dock-label">地图工具</span>
+              <button class="chip-btn active" data-tool="crate">放果筐</button>
+              <button class="chip-btn" data-tool="worker">放工人</button>
+              <button class="chip-btn" data-tool="infect">种病害</button>
+              <button class="chip-btn" data-tool="puddle">放积水</button>
+              <button class="chip-btn subtle" id="btnClearObstacles">清空</button>
+            </div>
+            <div class="dock-group" role="group" aria-label="突发事件与召回">
+              <span class="dock-label">事件</span>
+              <button class="chip-btn warm" id="btnHeatwave">正午热浪</button>
+              <button class="chip-btn danger" id="btnOutbreak">虫害爆发</button>
+              <button class="chip-btn" id="btnRecallDock">回桩补给</button>
             </div>
           </div>
 
           <div class="teleop-pad" id="teleopPad" hidden>
-            <div class="teleop-title">手动遥控 · WASD / 拖拽</div>
+            <div class="teleop-title">手动接管 · WASD / 摇杆</div>
             <div class="joystick-base" id="joystickBase">
               <div class="joystick-cross-h"></div>
               <div class="joystick-cross-v"></div>
@@ -93,6 +128,7 @@
                 <kbd data-key="d">D</kbd>
               </div>
             </div>
+            <button class="spray-btn" id="btnManualSpray">空格 · 喷雾救治</button>
           </div>
         </div>
       </section>
@@ -100,28 +136,44 @@
       <aside class="sidebar">
         <section class="panel-card">
           <div class="panel-head">
-            <h2>巡检概览</h2>
-            <span class="progress-value" id="progressPercent">0%</span>
+            <h2>温室状态与续航</h2>
+            <span class="health-value" id="healthPercent">95%</span>
           </div>
-          <div class="progress-track">
-            <div class="progress-fill" id="progressFill"></div>
+
+          <div class="bars-stack">
+            <div class="meter-row">
+              <span class="meter-label">电池电量</span>
+              <div class="meter-track"><div class="meter-fill battery" id="batteryFill"></div></div>
+              <span class="meter-num" id="batteryVal">100%</span>
+            </div>
+            <div class="meter-row">
+              <span class="meter-label">水药储备</span>
+              <div class="meter-track"><div class="meter-fill tank" id="tankFill"></div></div>
+              <span class="meter-num" id="tankVal">100%</span>
+            </div>
           </div>
-          <div class="kpi-grid">
-            <div class="kpi-cell">
-              <span class="kpi-label">已扫描植株</span>
-              <span class="kpi-num" id="kpiScanned">0 / 48</span>
+
+          <div class="strategy-block">
+            <div class="strategy-label">调度策略（C++ A* / 巡检）</div>
+            <div class="strategy-tabs" role="group" aria-label="调度策略">
+              <button class="strat-btn active" data-strategy="SMART">智能急救</button>
+              <button class="strat-btn" data-strategy="DISEASE_FIRST">优先治病</button>
+              <button class="strat-btn" data-strategy="SERPENTINE">经典蛇形</button>
             </div>
-            <div class="kpi-cell">
-              <span class="kpi-label">发现异常</span>
-              <span class="kpi-num alert" id="kpiAnomalies">0</span>
+          </div>
+
+          <div class="mini-kpi-row">
+            <div class="mini-kpi">
+              <span>已救治</span>
+              <strong id="kpiTreated">0 株</strong>
             </div>
-            <div class="kpi-cell">
-              <span class="kpi-label">当前线速度</span>
-              <span class="kpi-num" id="kpiSpeed">0.00 m/s</span>
+            <div class="mini-kpi">
+              <span>当前速度</span>
+              <strong id="kpiSpeed">0.00 m/s</strong>
             </div>
-            <div class="kpi-cell">
-              <span class="kpi-label">前向净空</span>
-              <span class="kpi-num" id="kpiClearance">6.50 m</span>
+            <div class="mini-kpi">
+              <span>前向净空</span>
+              <strong id="kpiClearance">6.50 m</strong>
             </div>
           </div>
         </section>
@@ -130,8 +182,8 @@
           <div class="panel-head">
             <h2>运动曲线</h2>
             <div class="chart-legend">
-              <span><i class="line-swatch v"></i>v (m/s)</span>
-              <span><i class="line-swatch w"></i>ω (rad/s)</span>
+              <span><i class="line-swatch v"></i>v</span>
+              <span><i class="line-swatch w"></i>ω</span>
             </div>
           </div>
           <div class="chart-wrap">
@@ -141,11 +193,11 @@
 
         <section class="panel-card anomaly-card">
           <div class="panel-head">
-            <h2>异常植株记录</h2>
+            <h2>实时异常植株</h2>
             <span class="count-pill" id="anomalyPill">0 株</span>
           </div>
           <div class="anomaly-list" id="anomalyList">
-            <div class="empty-state">巡检进行中，发现缺水或病害植株后会记录在这里。</div>
+            <div class="empty-state">全棚状态稳定。点地图种下病害或触发热浪，看小车如何用 A* 赶去抢救。</div>
           </div>
         </section>
       </aside>

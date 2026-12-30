@@ -1,6 +1,9 @@
-# Allowed modes: AUTO, MANUAL, PAUSED, RESET
+# Allowed modes: AUTO, MANUAL, PAUSED, RESET (empty to keep current mode)
+# Allowed strategies: SMART, DISEASE_FIRST, SERPENTINE (empty to keep current strategy)
 string mode
+string strategy
 ---
 bool success
 string current_mode
+string current_strategy
 string message

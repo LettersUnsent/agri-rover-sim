@@ -15,13 +15,11 @@ TEST(DiffDriveModelTest, StraightMotionAndAccelerationLimit) {
   DiffDriveModel model(limits);
   model.reset(Pose2D{1.0, 2.0, 0.0});
 
-  // First step should be acceleration-limited to 2.0 * 0.1 = 0.2 m/s
   model.step(Twist2D{1.0, 0.0}, 0.1);
   EXPECT_NEAR(model.velocity().linear, 0.2, 1e-6);
   EXPECT_NEAR(model.pose().x, 1.02, 1e-6);
   EXPECT_NEAR(model.pose().y, 2.0, 1e-6);
 
-  // Reach steady speed and travel forward
   for (int i = 0; i < 20; ++i) {
     model.step(Twist2D{1.0, 0.0}, 0.1);
   }
@@ -37,7 +35,6 @@ TEST(DiffDriveModelTest, ExactArcRotationPreservesRadius) {
   DiffDriveModel model(limits);
   model.reset(Pose2D{0.0, 0.0, 0.0});
 
-  // Quarter circle of radius R = v / w = 1.0 m
   const double v = 0.5;
   const double w = 0.5;
   const int steps = 50;
@@ -62,12 +59,11 @@ TEST(GreenhouseWorldTest, LayoutAndPlantScanning) {
   EXPECT_FALSE(scanned.empty());
   EXPECT_TRUE(world.plants().front().scanned);
 
-  // Scanning again from the same pose should not report already-scanned plants.
   auto rescan = world.scanNearbyPlants(Pose2D{first_plant.x, first_plant.y - 0.8, 0.0});
   EXPECT_TRUE(rescan.empty());
 }
 
-TEST(GreenhouseWorldTest, RayTracedLidarDetectsDynamicObstacle) {
+TEST(GreenhouseWorldTest, RayTracedLidarDetectsCrateAndWorkerButIgnoresPuddle) {
   GreenhouseWorld world;
   LidarConfig lidar;
   lidar.num_beams = 181;
@@ -78,27 +74,53 @@ TEST(GreenhouseWorldTest, RayTracedLidarDetectsDynamicObstacle) {
 
   const auto aisles = world.aisleCentersY();
   const Pose2D pose{4.0, aisles[0], 0.0};
+  const size_t forward_idx = 90;
 
-  const auto scan_clear = world.computeLaserScan(pose, lidar, false);
-  const size_t forward_idx = 90;  // angle = 0 rad
-  EXPECT_NEAR(scan_clear[forward_idx], 6.5f, 1e-3f);
+  // Flat puddle should not block the laser beam
+  world.addObstacle(5.5, aisles[0], 0.60, ObstacleType::Puddle);
+  EXPECT_TRUE(world.isOnPuddle(Pose2D{5.5, aisles[0], 0.0}));
+  const auto scan_puddle = world.computeLaserScan(pose, lidar, false);
+  EXPECT_NEAR(scan_puddle[forward_idx], 6.5f, 1e-3f);
 
-  const uint32_t obs_id = world.addObstacle(6.0, aisles[0], 0.30);
-  EXPECT_GT(obs_id, 0u);
-
+  // Crate blocks beam accurately
+  const uint32_t obs_id = world.addObstacle(6.0, aisles[0], 0.30, ObstacleType::Crate);
   const auto scan_blocked = world.computeLaserScan(pose, lidar, false);
-  // Distance from x=4.0 to circle centered at x=6.0 with radius 0.30 is 1.70 m
   EXPECT_NEAR(scan_blocked[forward_idx], 1.70f, 1e-2f);
+
+  // Patrolling worker moves along the aisle
+  world.addObstacle(9.0, aisles[1], 0.25, ObstacleType::Worker);
+  const double initial_x = world.obstacles().back().x;
+  world.stepDynamicObstacles(1.0, pose);
+  EXPECT_NE(world.obstacles().back().x, initial_x);
 
   const auto removed = world.removeNearestObstacle(6.05, aisles[0]);
   ASSERT_TRUE(removed.has_value());
   EXPECT_EQ(*removed, obs_id);
 }
 
+TEST(GreenhouseWorldTest, DiseaseSpreadHeatwaveAndTreatment) {
+  GreenhouseWorld world;
+  const auto& target = world.plants()[3];
+  const auto infected_id = world.infectNearestPlant(target.x, target.y);
+  ASSERT_TRUE(infected_id.has_value());
+
+  // Stepping ecology for 16s under heatwave should trigger neighbor spread
+  world.triggerHeatwave(15.0);
+  EXPECT_TRUE(world.heatwaveActive());
+  for (int i = 0; i < 320; ++i) {
+    world.stepEcology(0.05, true);
+  }
+  EXPECT_GE(world.spreadEventsCount(), 1u);
+
+  // Treating the infected plant restores it to healthy and increments treated count
+  EXPECT_TRUE(world.treatPlant(*infected_id));
+  EXPECT_EQ(world.treatedPlantsCount(), 1u);
+}
+
 TEST(GreenhouseWorldTest, CollisionResolutionPushesRoverOutOfObstacle) {
   GreenhouseWorld world;
   const auto aisles = world.aisleCentersY();
-  world.addObstacle(6.0, aisles[0], 0.30);
+  world.addObstacle(6.0, aisles[0], 0.30, ObstacleType::Crate);
 
   Pose2D overlapping{5.8, aisles[0], 0.0};
   EXPECT_TRUE(world.collides(overlapping.x, overlapping.y, 0.26));

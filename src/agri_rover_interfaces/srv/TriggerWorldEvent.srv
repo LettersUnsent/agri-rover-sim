@@ -1,0 +1,15 @@
+# Supported event types:
+#   INFECT_PLANT     : infect plant nearest (x, y)
+#   HEATWAVE         : start a 15-second heatwave
+#   OUTBREAK         : spawn two disease hotspots on separate beds
+#   TREAT_PLANT      : treat specific plant_id (or nearest rover if plant_id == 0)
+#   START_CHALLENGE  : start the 90-second greenhouse defense challenge
+#   STOP_CHALLENGE   : return to free sandbox mode
+#   RECALL_DOCK      : recall rover to charging and refill dock
+string event_type
+float64 x
+float64 y
+uint32 plant_id
+---
+bool success
+string message

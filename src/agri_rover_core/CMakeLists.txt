@@ -26,6 +26,7 @@ add_library(agri_rover_lib STATIC
   src/greenhouse_world.cpp
   src/pure_pursuit.cpp
   src/obstacle_avoidance.cpp
+  src/grid_astar.cpp
 )
 target_include_directories(agri_rover_lib PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

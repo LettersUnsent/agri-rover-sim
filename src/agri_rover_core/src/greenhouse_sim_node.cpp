@@ -5,7 +5,9 @@
 #include "agri_rover_interfaces/msg/crop_observation_array.hpp"
 #include "agri_rover_interfaces/msg/obstacle_array.hpp"
 #include "agri_rover_interfaces/msg/obstacle_info.hpp"
+#include "agri_rover_interfaces/msg/world_status.hpp"
 #include "agri_rover_interfaces/srv/manage_obstacle.hpp"
+#include "agri_rover_interfaces/srv/trigger_world_event.hpp"
 
 #include <geometry_msgs/msg/transform_stamped.hpp>
 #include <geometry_msgs/msg/twist.hpp>
@@ -39,11 +41,14 @@ public:
     model_ = std::make_unique<DiffDriveModel>(drive_limits_);
     model_->reset(world_->startPose());
 
-    // Place one default demo crate in aisle 1 so obstacle avoidance is visible shortly after startup.
+    // Spawn a crate in aisle 1 and a patrolling worker in aisle 2 so the greenhouse feels alive at boot.
     if (this->get_parameter("spawn_initial_obstacle").as_bool()) {
       const auto aisles = world_->aisleCentersY();
       if (!aisles.empty()) {
-        world_->addObstacle(7.6, aisles[0] + 0.14, 0.28);
+        world_->addObstacle(7.6, aisles[0] + 0.14, 0.28, ObstacleType::Crate);
+      }
+      if (aisles.size() >= 2) {
+        world_->addObstacle(11.4, aisles[1], 0.25, ObstacleType::Worker);
       }
     }
 
@@ -56,6 +61,8 @@ public:
         "/agri/crop_observation", 20);
     obstacle_pub_ = this->create_publisher<agri_rover_interfaces::msg::ObstacleArray>(
         "/agri/obstacles", 10);
+    world_status_pub_ = this->create_publisher<agri_rover_interfaces::msg::WorldStatus>(
+        "/agri/world_status", 10);
     marker_pub_ = this->create_publisher<visualization_msgs::msg::MarkerArray>(
         "/agri/world_markers", 10);
 
@@ -68,6 +75,11 @@ public:
     manage_obs_srv_ = this->create_service<agri_rover_interfaces::srv::ManageObstacle>(
         "/agri/manage_obstacle",
         std::bind(&GreenhouseSimNode::onManageObstacle, this,
+                  std::placeholders::_1, std::placeholders::_2));
+
+    event_srv_ = this->create_service<agri_rover_interfaces::srv::TriggerWorldEvent>(
+        "/agri/trigger_event",
+        std::bind(&GreenhouseSimNode::onTriggerEvent, this,
                   std::placeholders::_1, std::placeholders::_2));
 
     reset_sim_srv_ = this->create_service<std_srvs::srv::Trigger>(
@@ -91,7 +103,7 @@ public:
         250ms, std::bind(&GreenhouseSimNode::publishWorldMarkers, this));
 
     RCLCPP_INFO(this->get_logger(),
-                "Greenhouse simulator ready (%.1fm x %.1fm, %zu plants)",
+                "Greenhouse simulator ready (%.1fm x %.1fm, %zu plants, living ecology enabled)",
                 world_cfg_.width, world_cfg_.height, world_->plants().size());
   }
 
@@ -105,7 +117,7 @@ private:
     this->declare_parameter("greenhouse.aisle_width", 2.10);
     this->declare_parameter("greenhouse.num_beds", 3);
     this->declare_parameter("greenhouse.plants_per_side", 8);
-    this->declare_parameter("greenhouse.plant_sensor_range", 1.65);
+    this->declare_parameter("greenhouse.plant_sensor_range", 1.75);
     this->declare_parameter("greenhouse.random_seed", 42);
     this->declare_parameter("rover.radius", 0.26);
     this->declare_parameter("rover.max_linear_vel", 0.95);
@@ -113,7 +125,8 @@ private:
     this->declare_parameter("lidar.num_beams", 180);
     this->declare_parameter("lidar.range_max", 6.50);
     this->declare_parameter("lidar.noise_stddev", 0.012);
-    this->declare_parameter("spawn_initial_obstacle", false);
+    this->declare_parameter("spawn_initial_obstacle", true);
+    this->declare_parameter("ecology_enabled", true);
   }
 
   void loadConfig() {
@@ -131,6 +144,7 @@ private:
     world_cfg_.random_seed =
         static_cast<uint32_t>(this->get_parameter("greenhouse.random_seed").as_int());
     current_seed_ = world_cfg_.random_seed;
+    ecology_enabled_ = this->get_parameter("ecology_enabled").as_bool();
 
     drive_limits_.max_linear_vel = this->get_parameter("rover.max_linear_vel").as_double();
     drive_limits_.max_angular_vel = this->get_parameter("rover.max_angular_vel").as_double();
@@ -151,33 +165,46 @@ private:
       std::shared_ptr<agri_rover_interfaces::srv::ManageObstacle::Response> res) {
     using Srv = agri_rover_interfaces::srv::ManageObstacle;
     if (req->action == Srv::Request::ACTION_ADD) {
-      const double radius = req->radius > 0.05 ? req->radius : 0.28;
-      const auto pose = model_->pose();
-      const double dist_to_rover = std::hypot(req->x - pose.x, req->y - pose.y);
-      if (dist_to_rover < world_cfg_.rover_radius + radius + 0.14) {
-        res->success = false;
-        res->obstacle_id = 0;
-        res->active_count = static_cast<uint32_t>(world_->obstacles().size());
-        res->message = "Placement too close to the rover.";
-        return;
+      const auto obs_type = static_cast<ObstacleType>(req->obstacle_type);
+      const double default_r =
+          (obs_type == ObstacleType::Puddle) ? 0.62
+                                             : (obs_type == ObstacleType::Worker ? 0.25 : 0.28);
+      const double radius = req->radius > 0.05 ? req->radius : default_r;
+
+      if (obs_type != ObstacleType::Puddle) {
+        const auto pose = model_->pose();
+        const double dist_to_rover = std::hypot(req->x - pose.x, req->y - pose.y);
+        if (dist_to_rover < world_cfg_.rover_radius + radius + 0.14) {
+          res->success = false;
+          res->obstacle_id = 0;
+          res->active_count = static_cast<uint32_t>(world_->obstacles().size());
+          res->message = "Too close to the rover.";
+          return;
+        }
       }
-      const uint32_t id = world_->addObstacle(req->x, req->y, radius);
+      const uint32_t id = world_->addObstacle(req->x, req->y, radius, obs_type);
       res->success = true;
       res->obstacle_id = id;
       res->active_count = static_cast<uint32_t>(world_->obstacles().size());
-      res->message = "Obstacle added.";
+      if (obs_type == ObstacleType::Worker) {
+        res->message = "Patrolling worker placed.";
+      } else if (obs_type == ObstacleType::Puddle) {
+        res->message = "Wet puddle placed.";
+      } else {
+        res->message = "Crate obstacle added.";
+      }
     } else if (req->action == Srv::Request::ACTION_REMOVE_NEAREST) {
       const auto removed = world_->removeNearestObstacle(req->x, req->y, 0.95);
       res->success = removed.has_value();
       res->obstacle_id = removed.value_or(0);
       res->active_count = static_cast<uint32_t>(world_->obstacles().size());
-      res->message = removed.has_value() ? "Obstacle removed." : "No obstacle near target point.";
+      res->message = removed.has_value() ? "Obstacle removed." : "No obstacle near point.";
     } else if (req->action == Srv::Request::ACTION_CLEAR_ALL) {
       world_->clearObstacles();
       res->success = true;
       res->obstacle_id = 0;
       res->active_count = 0;
-      res->message = "All dynamic obstacles cleared.";
+      res->message = "All obstacles cleared.";
     } else {
       res->success = false;
       res->message = "Unsupported obstacle action.";
@@ -187,17 +214,82 @@ private:
     publishWorldMarkers();
   }
 
+  void onTriggerEvent(
+      const std::shared_ptr<agri_rover_interfaces::srv::TriggerWorldEvent::Request> req,
+      std::shared_ptr<agri_rover_interfaces::srv::TriggerWorldEvent::Response> res) {
+    const std::string& ev = req->event_type;
+    if (ev == "INFECT_PLANT") {
+      const auto id = world_->infectNearestPlant(req->x, req->y, 1.8);
+      res->success = id.has_value();
+      res->message = id.has_value() ? ("Plant #" + std::to_string(*id) + " infected.")
+                                    : "No plant near click position.";
+    } else if (ev == "HEATWAVE") {
+      world_->triggerHeatwave(15.0);
+      res->success = true;
+      res->message = "Heatwave triggered for 15s.";
+    } else if (ev == "OUTBREAK") {
+      const int n = world_->triggerOutbreak(2);
+      res->success = n > 0;
+      res->message = "Triggered outbreak on " + std::to_string(n) + " plants.";
+    } else if (ev == "TREAT_PLANT") {
+      if (req->plant_id > 0) {
+        res->success = world_->treatPlant(req->plant_id);
+        res->message = res->success ? ("Treated plant #" + std::to_string(req->plant_id))
+                                    : "Plant not found.";
+      } else {
+        const auto id = world_->treatNearestAbnormalPlant(model_->pose(), 2.05);
+        res->success = id.has_value();
+        res->message = id.has_value() ? ("Treated plant #" + std::to_string(*id))
+                                      : "No abnormal plant within spray range.";
+      }
+    } else if (ev == "SET_TREATING") {
+      world_->setPlantBeingTreated(req->plant_id > 0 ? static_cast<int32_t>(req->plant_id) : -1);
+      res->success = true;
+      res->message = "Updated active treatment indicator.";
+    } else if (ev == "START_CHALLENGE") {
+      world_->startChallenge();
+      model_->reset(world_->startPose());
+      latest_cmd_ = Twist2D{0.0, 0.0};
+      res->success = true;
+      res->message = "90s greenhouse defense challenge started.";
+    } else if (ev == "STOP_CHALLENGE") {
+      world_->stopChallenge();
+      res->success = true;
+      res->message = "Returned to free sandbox mode.";
+    } else {
+      res->success = false;
+      res->message = "Unknown world event: " + ev;
+    }
+
+    const auto now = this->now();
+    publishCropMap(now);
+    publishObstacles(now);
+    publishWorldStatus(now);
+    publishWorldMarkers();
+  }
+
   void onResetSim(const std::shared_ptr<std_srvs::srv::Trigger::Request>,
                   std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
     current_seed_ += 7;
-    world_->resetPlants(current_seed_);
+    world_->stopChallenge();
+    world_->resetPlants(current_seed_, false);
     world_->clearObstacles();
+    if (this->get_parameter("spawn_initial_obstacle").as_bool()) {
+      const auto aisles = world_->aisleCentersY();
+      if (!aisles.empty()) {
+        world_->addObstacle(7.6, aisles[0] + 0.14, 0.28, ObstacleType::Crate);
+      }
+      if (aisles.size() >= 2) {
+        world_->addObstacle(11.4, aisles[1], 0.25, ObstacleType::Worker);
+      }
+    }
     model_->reset(world_->startPose());
     latest_cmd_ = Twist2D{0.0, 0.0};
 
     const auto stamp = this->now();
     publishCropMap(stamp);
     publishObstacles(stamp);
+    publishWorldStatus(stamp);
     publishWorldMarkers();
 
     res->success = true;
@@ -221,9 +313,20 @@ private:
       dt = 0.02;
     }
 
+    world_->stepDynamicObstacles(dt, model_->pose());
+    if (!world_->challengeFinished()) {
+      world_->stepEcology(dt, ecology_enabled_);
+      world_->stepChallenge(dt, model_->pose());
+    }
+
     Twist2D cmd = latest_cmd_;
     if ((now - last_cmd_time_).seconds() > 0.55) {
       cmd = Twist2D{0.0, 0.0};
+    }
+
+    // Wet puddles reduce traction and cap rover linear speed.
+    if (world_->isOnPuddle(model_->pose())) {
+      cmd.linear *= 0.50;
     }
 
     model_->step(cmd, dt);
@@ -250,6 +353,7 @@ private:
     publishLaserScan(now);
     publishCropMap(now);
     publishObstacles(now);
+    publishWorldStatus(now);
   }
 
   void publishOdometryAndTf(const rclcpp::Time& now) {
@@ -259,7 +363,6 @@ private:
     tf2::Quaternion q;
     q.setRPY(0.0, 0.0, pose.yaw);
 
-    // map -> odom (identity in this simulator)
     geometry_msgs::msg::TransformStamped map_to_odom;
     map_to_odom.header.stamp = now;
     map_to_odom.header.frame_id = "map";
@@ -267,7 +370,6 @@ private:
     map_to_odom.transform.rotation.w = 1.0;
     tf_broadcaster_->sendTransform(map_to_odom);
 
-    // odom -> base_link
     geometry_msgs::msg::TransformStamped odom_to_base;
     odom_to_base.header.stamp = now;
     odom_to_base.header.frame_id = "odom";
@@ -329,6 +431,7 @@ private:
     msg.health_score = plant.health_score;
     msg.moisture_pct = plant.moisture_pct;
     msg.temperature_c = plant.temperature_c;
+    msg.being_treated = plant.being_treated;
     msg.stamp = now;
     return msg;
   }
@@ -351,13 +454,34 @@ private:
     for (const auto& o : world_->obstacles()) {
       agri_rover_interfaces::msg::ObstacleInfo info;
       info.obstacle_id = o.id;
+      info.obstacle_type = static_cast<uint8_t>(o.type);
       info.x = o.x;
       info.y = o.y;
       info.radius = o.radius;
+      info.vx = o.vx;
+      info.vy = o.vy;
       info.is_dynamic = true;
       arr.obstacles.push_back(info);
     }
     obstacle_pub_->publish(arr);
+  }
+
+  void publishWorldStatus(const rclcpp::Time& now) {
+    agri_rover_interfaces::msg::WorldStatus msg;
+    msg.header.stamp = now;
+    msg.header.frame_id = "map";
+    msg.treated_plants = world_->treatedPlantsCount();
+    msg.spread_events = world_->spreadEventsCount();
+    msg.greenhouse_health_pct = world_->greenhouseHealthPct();
+    msg.heatwave_active = world_->heatwaveActive();
+    msg.heatwave_remaining_sec = world_->heatwaveRemainingSec();
+    msg.challenge_active = world_->challengeActive();
+    msg.challenge_finished = world_->challengeFinished();
+    msg.challenge_remaining_sec = world_->challengeRemainingSec();
+    msg.challenge_grade = world_->challengeGrade();
+    msg.rover_on_puddle = world_->isOnPuddle(model_->pose());
+    msg.active_treatment_plant_id = world_->activeTreatmentPlantId();
+    world_status_pub_->publish(msg);
   }
 
   void publishWorldMarkers() {
@@ -396,10 +520,21 @@ private:
       m.scale.x = walls[i].sx;
       m.scale.y = walls[i].sy;
       m.scale.z = wall_h;
-      m.color.r = 0.58f;
-      m.color.g = 0.58f;
-      m.color.b = 0.54f;
-      m.color.a = 0.55f;
+      m.color.r = 0.58f; m.color.g = 0.58f; m.color.b = 0.54f; m.color.a = 0.55f;
+      array.markers.push_back(m);
+    }
+
+    // Charging & refill dock pad
+    {
+      const auto dock = world_->dockPose();
+      auto m = makeMarker("dock", 0, visualization_msgs::msg::Marker::CUBE);
+      m.pose.position.x = dock.x;
+      m.pose.position.y = dock.y;
+      m.pose.position.z = 0.015;
+      m.scale.x = 0.90;
+      m.scale.y = 0.90;
+      m.scale.z = 0.03;
+      m.color.r = 0.24f; m.color.g = 0.45f; m.color.b = 0.32f; m.color.a = 0.45f;
       array.markers.push_back(m);
     }
 
@@ -413,21 +548,18 @@ private:
       m.scale.x = bed.x_max - bed.x_min;
       m.scale.y = bed.y_max - bed.y_min;
       m.scale.z = 0.28;
-      m.color.r = 0.78f;
-      m.color.g = 0.83f;
-      m.color.b = 0.75f;
-      m.color.a = 0.92f;
+      m.color.r = 0.78f; m.color.g = 0.83f; m.color.b = 0.75f; m.color.a = 0.92f;
       array.markers.push_back(m);
     }
 
-    // Plants colored by observed health status
+    // Plants
     for (const auto& p : world_->plants()) {
       auto m = makeMarker("plants", static_cast<int>(p.id), visualization_msgs::msg::Marker::SPHERE);
       m.pose.position.x = p.x;
       m.pose.position.y = p.y;
       m.pose.position.z = 0.38;
-      m.scale.x = 0.26;
-      m.scale.y = 0.26;
+      m.scale.x = p.being_treated ? 0.34 : 0.26;
+      m.scale.y = p.being_treated ? 0.34 : 0.26;
       m.scale.z = 0.22;
       m.color.a = 0.96f;
       switch (p.observed_status) {
@@ -444,21 +576,29 @@ private:
       array.markers.push_back(m);
     }
 
-    // Dynamic obstacles (update active slots and delete stale slots without flickering)
+    // Dynamic obstacles (crates, patrolling workers, puddles)
     const auto& obstacles = world_->obstacles();
     for (size_t i = 0; i < obstacles.size(); ++i) {
+      const auto& o = obstacles[i];
       auto m = makeMarker("dynamic_obstacles", static_cast<int>(i),
                           visualization_msgs::msg::Marker::CYLINDER);
-      m.pose.position.x = obstacles[i].x;
-      m.pose.position.y = obstacles[i].y;
-      m.pose.position.z = 0.24;
-      m.scale.x = obstacles[i].radius * 2.0;
-      m.scale.y = obstacles[i].radius * 2.0;
-      m.scale.z = 0.48;
-      m.color.r = 0.68f;
-      m.color.g = 0.37f;
-      m.color.b = 0.27f;
-      m.color.a = 0.92f;
+      m.pose.position.x = o.x;
+      m.pose.position.y = o.y;
+      m.scale.x = o.radius * 2.0;
+      m.scale.y = o.radius * 2.0;
+      if (o.type == ObstacleType::Worker) {
+        m.pose.position.z = 0.65;
+        m.scale.z = 1.30;
+        m.color.r = 0.29f; m.color.g = 0.36f; m.color.b = 0.41f; m.color.a = 0.95f;
+      } else if (o.type == ObstacleType::Puddle) {
+        m.pose.position.z = 0.01;
+        m.scale.z = 0.02;
+        m.color.r = 0.38f; m.color.g = 0.53f; m.color.b = 0.58f; m.color.a = 0.45f;
+      } else {
+        m.pose.position.z = 0.24;
+        m.scale.z = 0.48;
+        m.color.r = 0.68f; m.color.g = 0.37f; m.color.b = 0.27f; m.color.a = 0.92f;
+      }
       array.markers.push_back(m);
     }
     for (size_t i = obstacles.size(); i < last_obstacle_marker_count_; ++i) {
@@ -479,6 +619,7 @@ private:
   DiffDriveLimits drive_limits_;
   LidarConfig lidar_cfg_;
   uint32_t current_seed_{42};
+  bool ecology_enabled_{true};
 
   std::unique_ptr<GreenhouseWorld> world_;
   std::unique_ptr<DiffDriveModel> model_;
@@ -495,10 +636,12 @@ private:
   rclcpp::Publisher<agri_rover_interfaces::msg::CropObservationArray>::SharedPtr crop_map_pub_;
   rclcpp::Publisher<agri_rover_interfaces::msg::CropObservation>::SharedPtr crop_event_pub_;
   rclcpp::Publisher<agri_rover_interfaces::msg::ObstacleArray>::SharedPtr obstacle_pub_;
+  rclcpp::Publisher<agri_rover_interfaces::msg::WorldStatus>::SharedPtr world_status_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
 
   rclcpp::Subscription<geometry_msgs::msg::Twist>::SharedPtr cmd_sub_;
   rclcpp::Service<agri_rover_interfaces::srv::ManageObstacle>::SharedPtr manage_obs_srv_;
+  rclcpp::Service<agri_rover_interfaces::srv::TriggerWorldEvent>::SharedPtr event_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_sim_srv_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr reset_obs_srv_;
 

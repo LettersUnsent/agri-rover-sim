@@ -2,7 +2,12 @@ uint8 ACTION_ADD=0
 uint8 ACTION_REMOVE_NEAREST=1
 uint8 ACTION_CLEAR_ALL=2
 
+uint8 TYPE_CRATE=0
+uint8 TYPE_WORKER=1
+uint8 TYPE_PUDDLE=2
+
 uint8 action
+uint8 obstacle_type
 float64 x
 float64 y
 float64 radius

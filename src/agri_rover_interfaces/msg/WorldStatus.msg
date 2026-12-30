@@ -1,0 +1,12 @@
+std_msgs/Header header
+uint32 treated_plants
+uint32 spread_events
+float32 greenhouse_health_pct
+bool heatwave_active
+float32 heatwave_remaining_sec
+bool challenge_active
+bool challenge_finished
+float32 challenge_remaining_sec
+string challenge_grade
+bool rover_on_puddle
+int32 active_treatment_plant_id

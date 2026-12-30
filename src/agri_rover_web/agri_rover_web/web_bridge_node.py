@@ -15,7 +15,7 @@ from rclpy.qos import qos_profile_sensor_data
 
 from agri_rover_interfaces.action import InspectGreenhouse
 from agri_rover_interfaces.msg import CropObservationArray, ObstacleArray, RoverTelemetry
-from agri_rover_interfaces.srv import ManageObstacle, SetControlMode
+from agri_rover_interfaces.srv import ManageObstacle, SetControlMode, TriggerWorldEvent
 from geometry_msgs.msg import Twist
 from nav_msgs.msg import Odometry, Path
 from sensor_msgs.msg import LaserScan
@@ -43,12 +43,13 @@ class WebBridgeNode(Node):
 
         self._lock = threading.Lock()
         self._world_meta = self._build_world_meta()
+        self._last_vel_sample = 0.0
         self._state = {
             "source": "ros2",
             "timestamp": time.time(),
             "world": self._world_meta,
             "rover": {
-                "x": 1.45,
+                "x": 1.35,
                 "y": 0.5 * self._world_meta["aisle_width"],
                 "yaw": 0.0,
                 "linear_vel": 0.0,
@@ -57,14 +58,28 @@ class WebBridgeNode(Node):
             },
             "telemetry": {
                 "control_mode": "AUTO",
+                "strategy": "SMART",
                 "mission_state": "IDLE",
                 "progress_ratio": 0.0,
+                "battery_pct": 100.0,
+                "tank_pct": 100.0,
+                "greenhouse_health_pct": 94.0,
                 "total_plants": 48,
                 "scanned_plants": 0,
                 "dry_plants": 0,
                 "diseased_plants": 0,
+                "treated_plants": 0,
+                "spread_events": 0,
                 "min_obstacle_distance": 6.5,
                 "active_aisle": 1,
+                "target_plant_id": -1,
+                "on_puddle": False,
+                "heatwave_active": False,
+                "heatwave_remaining_sec": 0.0,
+                "challenge_active": False,
+                "challenge_finished": False,
+                "challenge_remaining_sec": 90.0,
+                "challenge_grade": "",
             },
             "scan": {
                 "angle_min": -math.pi,
@@ -79,7 +94,6 @@ class WebBridgeNode(Node):
             "traversed_path": [],
             "velocity_history": [],
         }
-        self._last_vel_sample = 0.0
 
         self.create_subscription(Odometry, "/odom", self._on_odom, 20)
         self.create_subscription(LaserScan, "/scan", self._on_scan, qos_profile_sensor_data)
@@ -92,6 +106,8 @@ class WebBridgeNode(Node):
         self._manual_pub = self.create_publisher(Twist, "/agri/manual_cmd_vel", 20)
         self._mode_client = self.create_client(SetControlMode, "/agri/set_control_mode")
         self._obstacle_client = self.create_client(ManageObstacle, "/agri/manage_obstacle")
+        self._world_event_client = self.create_client(TriggerWorldEvent, "/agri/trigger_event")
+        self._ctrl_event_client = self.create_client(TriggerWorldEvent, "/agri/controller_event")
         self._inspect_action = ActionClient(self, InspectGreenhouse, "/agri/inspect_greenhouse")
 
         self._web_dir = self._resolve_web_dir()
@@ -132,6 +148,7 @@ class WebBridgeNode(Node):
             "height": height,
             "aisle_width": aisle_width,
             "bed_width": bed_width,
+            "dock": {"x": 0.92, "y": aisles[0] if aisles else 1.05},
             "beds": beds,
             "aisles": aisles,
         }
@@ -189,6 +206,7 @@ class WebBridgeNode(Node):
                 "health": round(float(p.health_score), 3),
                 "moisture": round(float(p.moisture_pct), 1),
                 "temp": round(float(p.temperature_c), 1),
+                "treating": bool(p.being_treated),
             }
             for p in msg.observations
         ]
@@ -199,9 +217,12 @@ class WebBridgeNode(Node):
         obstacles = [
             {
                 "id": int(o.obstacle_id),
+                "type": int(o.obstacle_type),
                 "x": round(float(o.x), 3),
                 "y": round(float(o.y), 3),
                 "radius": round(float(o.radius), 3),
+                "vx": round(float(o.vx), 3),
+                "vy": round(float(o.vy), 3),
             }
             for o in msg.obstacles
         ]
@@ -212,14 +233,28 @@ class WebBridgeNode(Node):
         with self._lock:
             self._state["telemetry"] = {
                 "control_mode": msg.control_mode,
+                "strategy": msg.strategy,
                 "mission_state": msg.mission_state,
                 "progress_ratio": round(float(msg.progress_ratio), 4),
+                "battery_pct": round(float(msg.battery_pct), 1),
+                "tank_pct": round(float(msg.tank_pct), 1),
+                "greenhouse_health_pct": round(float(msg.greenhouse_health_pct), 1),
                 "total_plants": int(msg.total_plants),
                 "scanned_plants": int(msg.scanned_plants),
                 "dry_plants": int(msg.dry_plants),
                 "diseased_plants": int(msg.diseased_plants),
+                "treated_plants": int(msg.treated_plants),
+                "spread_events": int(msg.spread_events),
                 "min_obstacle_distance": round(float(msg.min_obstacle_distance), 2),
                 "active_aisle": int(msg.active_aisle),
+                "target_plant_id": int(msg.target_plant_id),
+                "on_puddle": bool(msg.on_puddle),
+                "heatwave_active": bool(msg.heatwave_active),
+                "heatwave_remaining_sec": round(float(msg.heatwave_remaining_sec), 1),
+                "challenge_active": bool(msg.challenge_active),
+                "challenge_finished": bool(msg.challenge_finished),
+                "challenge_remaining_sec": round(float(msg.challenge_remaining_sec), 1),
+                "challenge_grade": msg.challenge_grade,
             }
 
     def _on_planned_path(self, msg: Path) -> None:
@@ -250,52 +285,84 @@ class WebBridgeNode(Node):
         with self._lock:
             return json.dumps(self._state, separators=(",", ":"))
 
-    def set_control_mode(self, mode: str) -> dict:
-        if not self._mode_client.wait_for_service(timeout_sec=1.0):
-            return {"ok": False, "message": "Control mode service unavailable."}
-        req = SetControlMode.Request()
-        req.mode = mode.upper()
-        future = self._mode_client.call_async(req)
-        deadline = time.monotonic() + 2.0
+    def _call_sync(self, client, req, timeout_sec: float = 2.0):
+        if not client.wait_for_service(timeout_sec=1.0):
+            return None
+        future = client.call_async(req)
+        deadline = time.monotonic() + timeout_sec
         while not future.done() and time.monotonic() < deadline:
             time.sleep(0.01)
-        if not future.done():
-            return {"ok": False, "message": "Mode service timed out."}
-        res = future.result()
-        if mode.upper() == "RESET" and res.success:
+        return future.result() if future.done() else None
+
+    def set_control_mode(self, mode: str, strategy: str = "") -> dict:
+        req = SetControlMode.Request()
+        req.mode = mode.upper() if mode else ""
+        req.strategy = strategy.upper() if strategy else ""
+        res = self._call_sync(self._mode_client, req)
+        if res is None:
+            return {"ok": False, "message": "Control mode service unavailable."}
+        if req.mode == "RESET" and res.success:
             with self._lock:
                 self._state["velocity_history"] = []
-        return {"ok": bool(res.success), "mode": res.current_mode, "message": res.message}
+        return {
+            "ok": bool(res.success),
+            "mode": res.current_mode,
+            "strategy": res.current_strategy,
+            "message": res.message,
+        }
 
-    def manage_obstacle(self, action: str, x: float, y: float, radius: float = 0.28) -> dict:
-        if not self._obstacle_client.wait_for_service(timeout_sec=1.0):
-            return {"ok": False, "message": "Obstacle service unavailable."}
+    def manage_obstacle(
+        self, action: str, x: float, y: float, radius: float = 0.0, obs_type: str = "crate"
+    ) -> dict:
         req = ManageObstacle.Request()
         action_map = {
             "add": ManageObstacle.Request.ACTION_ADD,
             "remove": ManageObstacle.Request.ACTION_REMOVE_NEAREST,
             "clear": ManageObstacle.Request.ACTION_CLEAR_ALL,
         }
+        type_map = {
+            "crate": ManageObstacle.Request.TYPE_CRATE,
+            "worker": ManageObstacle.Request.TYPE_WORKER,
+            "puddle": ManageObstacle.Request.TYPE_PUDDLE,
+        }
         if action not in action_map:
             return {"ok": False, "message": f"Unknown obstacle action: {action}"}
         req.action = action_map[action]
+        req.obstacle_type = type_map.get(obs_type.lower(), ManageObstacle.Request.TYPE_CRATE)
         req.x = float(x)
         req.y = float(y)
         req.radius = float(radius)
 
-        future = self._obstacle_client.call_async(req)
-        deadline = time.monotonic() + 2.0
-        while not future.done() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        if not future.done():
-            return {"ok": False, "message": "Obstacle service timed out."}
-        res = future.result()
+        res = self._call_sync(self._obstacle_client, req)
+        if res is None:
+            return {"ok": False, "message": "Obstacle service unavailable."}
         return {
             "ok": bool(res.success),
             "obstacle_id": int(res.obstacle_id),
             "active_count": int(res.active_count),
             "message": res.message,
         }
+
+    def trigger_event(self, event_type: str, x: float = 0.0, y: float = 0.0, plant_id: int = 0) -> dict:
+        ev = event_type.upper()
+        req = TriggerWorldEvent.Request()
+        req.event_type = ev
+        req.x = float(x)
+        req.y = float(y)
+        req.plant_id = int(plant_id)
+
+        client = (
+            self._ctrl_event_client
+            if ev in ("RECALL_DOCK", "MANUAL_TREAT")
+            else self._world_event_client
+        )
+        res = self._call_sync(client, req)
+        if res is None:
+            return {"ok": False, "message": "Event service unavailable."}
+        if ev == "START_CHALLENGE" and res.success:
+            with self._lock:
+                self._state["velocity_history"] = []
+        return {"ok": bool(res.success), "message": res.message}
 
     def dispatch_inspection(self, target_aisle: int, reset_observations: bool) -> dict:
         if not self._inspect_action.wait_for_server(timeout_sec=1.0):
@@ -392,14 +459,26 @@ class WebBridgeNode(Node):
                     return
 
                 if path == "/api/mode":
-                    result = node.set_control_mode(str(data.get("mode", "")))
+                    result = node.set_control_mode(
+                        str(data.get("mode", "")),
+                        str(data.get("strategy", "")),
+                    )
                     self._send_json(result)
                 elif path == "/api/obstacle":
                     result = node.manage_obstacle(
                         str(data.get("action", "add")),
                         float(data.get("x", 0.0)),
                         float(data.get("y", 0.0)),
-                        float(data.get("radius", 0.28)),
+                        float(data.get("radius", 0.0)),
+                        str(data.get("obstacle_type", "crate")),
+                    )
+                    self._send_json(result)
+                elif path == "/api/event":
+                    result = node.trigger_event(
+                        str(data.get("event_type", "")),
+                        float(data.get("x", 0.0)),
+                        float(data.get("y", 0.0)),
+                        int(data.get("plant_id", 0)),
                     )
                     self._send_json(result)
                 elif path == "/api/inspect":

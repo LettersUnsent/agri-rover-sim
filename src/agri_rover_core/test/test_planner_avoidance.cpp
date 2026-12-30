@@ -1,5 +1,6 @@
 #include "agri_rover_core/diff_drive_model.hpp"
 #include "agri_rover_core/greenhouse_world.hpp"
+#include "agri_rover_core/grid_astar.hpp"
 #include "agri_rover_core/obstacle_avoidance.hpp"
 #include "agri_rover_core/pure_pursuit.hpp"
 
@@ -25,13 +26,33 @@ TEST(PlannerTest, FullSerpentinePathCoversAllAislesWithoutBedCollision) {
   EXPECT_EQ(covered_aisles.size(), 4u);
 }
 
+TEST(PlannerTest, GridAStarPlansCollisionFreeShortcutAcrossBeds) {
+  GreenhouseWorld world;
+  const auto aisles = world.aisleCentersY();
+  // Place a static crate in aisle 2 to force A* to route around beds and crates.
+  world.addObstacle(8.0, aisles[1], 0.30, ObstacleType::Crate);
+
+  GridAStarPlanner planner;
+  const Pose2D start{11.5, aisles[0], 0.0};
+  const Pose2D goal = world.servicePoseForPlant(world.plants()[42]);  // Bed 3 plant
+
+  const auto path = planner.plan(world, start, goal);
+  ASSERT_GT(path.size(), 15u);
+
+  for (const auto& wp : path) {
+    EXPECT_FALSE(world.collides(wp.x, wp.y, world.config().rover_radius, false))
+        << "A* waypoint collides at (" << wp.x << ", " << wp.y << ")";
+  }
+  EXPECT_NEAR(path.back().x, goal.x, 0.30);
+  EXPECT_NEAR(path.back().y, goal.y, 0.30);
+}
+
 TEST(AvoidanceTest, DetoursAroundSingleObstacleAndReachesGoal) {
   GreenhouseWorld world;
   const auto aisles = world.aisleCentersY();
   const double y = aisles[0];
 
-  // Place a dynamic crate directly on the center line of aisle 1.
-  world.addObstacle(7.5, y + 0.05, 0.28);
+  world.addObstacle(7.5, y + 0.05, 0.28, ObstacleType::Crate);
 
   DiffDriveModel model;
   model.reset(Pose2D{2.0, y, 0.0});
@@ -77,10 +98,9 @@ TEST(AvoidanceTest, StopsSafelyWhenAisleIsCompletelyBlocked) {
   const auto aisles = world.aisleCentersY();
   const double y = aisles[0];
 
-  // Block the full aisle width ahead of the rover with three closely spaced crates.
-  world.addObstacle(5.3, y - 0.62, 0.34);
-  world.addObstacle(5.3, y, 0.34);
-  world.addObstacle(5.3, y + 0.62, 0.34);
+  world.addObstacle(5.3, y - 0.62, 0.34, ObstacleType::Crate);
+  world.addObstacle(5.3, y, 0.34, ObstacleType::Crate);
+  world.addObstacle(5.3, y + 0.62, 0.34, ObstacleType::Crate);
 
   LidarConfig lidar;
   lidar.num_beams = 180;

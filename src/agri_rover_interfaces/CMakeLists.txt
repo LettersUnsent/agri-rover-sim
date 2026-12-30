@@ -16,8 +16,10 @@ rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/ObstacleInfo.msg"
   "msg/ObstacleArray.msg"
   "msg/RoverTelemetry.msg"
+  "msg/WorldStatus.msg"
   "srv/ManageObstacle.srv"
   "srv/SetControlMode.srv"
+  "srv/TriggerWorldEvent.srv"
   "action/InspectGreenhouse.action"
   DEPENDENCIES builtin_interfaces std_msgs
 )

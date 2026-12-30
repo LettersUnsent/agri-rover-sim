@@ -12,4 +12,5 @@ uint8 status
 float32 health_score
 float32 moisture_pct
 float32 temperature_c
+bool being_treated
 builtin_interfaces/Time stamp
